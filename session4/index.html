@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>セッション4の事前ワーク</title>
+<meta name="description" content="セッション4の事前ワーク。自分に許可を出し、幸せを受け取る私になるためのワークです。">
+<style>
+  :root {
+    --pink: #ff6b9d;
+    --pink-soft: #ffe4ef;
+    --purple: #7c5cff;
+    --bg: #fff7fa;
+    --card: #ffffff;
+    --text: #2b2430;
+    --muted: #8a7f8f;
+    --line: #f0dce6;
+    --shadow: 0 10px 30px rgba(255, 107, 157, 0.12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    min-height: 100vh;
+    max-width: 430px;
+    margin: 0 auto;
+    background: var(--card);
+    box-shadow: 0 0 40px rgba(80, 40, 70, 0.06);
+    padding: 0 0 64px;
+  }
+  .hero {
+    padding: 36px 22px 20px;
+    background: linear-gradient(180deg, #fff0f6 0%, #fff 72%);
+    text-align: center;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: #c44d7a;
+    background: var(--pink-soft);
+    border-radius: 999px;
+    padding: 8px 14px;
+    margin-bottom: 14px;
+    line-height: 1.7;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    line-height: 1.55;
+    font-weight: 700;
+  }
+  .lead {
+    margin: 14px 0 0;
+    font-size: 14px;
+    line-height: 1.85;
+    color: #4a3f4c;
+    text-align: left;
+  }
+  form { padding: 8px 22px 0; }
+  .sec {
+    margin: 10px 0 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+  .intro { margin-inline: 22px; }
+  .ask { text-wrap: pretty; }
+  .sec:first-child { border-top: 0; padding-top: 0; }
+  .sec h2, .subhead {
+    margin: 0 0 14px;
+    font-size: 15px;
+    line-height: 1.5;
+    font-weight: 700;
+  }
+  .subhead { margin-top: 8px; }
+  .ask {
+    margin: 0 0 14px;
+    font-size: 14px;
+    line-height: 1.85;
+    color: #4a3f4c;
+  }
+  .field { margin: 0 0 18px; }
+  label {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    line-height: 1.7;
+  }
+  label span {
+    font-weight: 500;
+    color: var(--muted);
+    font-size: 12px;
+    margin-left: 6px;
+  }
+  label span.long {
+    display: block;
+    margin-left: 0;
+    margin-top: 4px;
+    line-height: 1.7;
+  }
+  .hint {
+    margin: 0 0 14px;
+    font-size: 14px;
+    line-height: 1.85;
+    color: #4a3f4c;
+    font-weight: 500;
+  }
+  .hint-box {
+    margin: 0 0 18px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #fff7fa;
+    border: 1px solid var(--line);
+  }
+  .hint-box .hint-title {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.7;
+    color: var(--text);
+  }
+  .hint-box ul {
+    margin: 0 0 12px;
+    padding-left: 1.2em;
+    font-size: 14px;
+    line-height: 1.85;
+    color: #4a3f4c;
+  }
+  .hint-box li { margin-bottom: 6px; }
+  .hint-box .hint-foot {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.85;
+    color: #4a3f4c;
+  }
+  textarea {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 16px;
+    font-family: inherit;
+    color: var(--text);
+    background: #fff;
+    outline: none;
+    min-height: 96px;
+    resize: vertical;
+    line-height: 1.6;
+  }
+  input[type="text"] {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 16px;
+    font-family: inherit;
+    color: var(--text);
+    background: #fff;
+    outline: none;
+  }
+  textarea:focus, input[type="text"]:focus {
+    border-color: #f3a0bd;
+    box-shadow: 0 0 0 3px rgba(255, 107, 157, 0.15);
+  }
+  .choices { display: grid; gap: 8px; }
+  .choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 12px;
+    background: #fff;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .choice:has(input:checked) {
+    border-color: #f3a0bd;
+    background: #fff7fa;
+  }
+  .choice input { margin-top: 3px; accent-color: var(--pink); }
+  .choice-text { font-size: 14px; line-height: 1.5; font-weight: 500; }
+  .reveal { display: none; }
+  .reveal.is-on { display: block; }
+  #after.is-on { display: flex; flex-direction: column; }
+  .add {
+    width: 100%;
+    margin: 0 0 18px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 14px 18px;
+    font-size: 15px;
+    font-weight: 700;
+    font-family: inherit;
+    color: var(--text);
+    background: #fff;
+    cursor: pointer;
+  }
+  .submit {
+    width: 100%;
+    border: 0;
+    border-radius: 999px;
+    padding: 16px 18px;
+    margin-top: 28px;
+    font-size: 16px;
+    font-weight: 700;
+    font-family: inherit;
+    color: #fff;
+    background: linear-gradient(90deg, var(--pink), var(--purple));
+    box-shadow: var(--shadow);
+    cursor: pointer;
+  }
+  .err {
+    display: none;
+    margin-top: 6px;
+    font-size: 12px;
+    color: #c0392b;
+    line-height: 1.7;
+  }
+  .err.is-on { display: block; }
+  .done { display: none; padding: 36px 22px 24px; }
+  .done.is-on { display: block; }
+  .done h1 { font-size: 18px; line-height: 1.6; margin: 0 0 16px; }
+  .done p {
+    font-size: 14px;
+    line-height: 1.85;
+    margin: 0 0 14px;
+    color: #4a3f4c;
+  }
+  .done .msg {
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #fff7fa;
+    border: 1px solid var(--line);
+    font-size: 14px;
+    line-height: 1.8;
+    color: var(--text);
+    white-space: pre-wrap;
+  }
+  .done .add { margin-top: 12px; }
+.examples { padding-left: 1.4em; line-height: 1.8; }
+  .submit:disabled { opacity: .6; cursor: wait; }
+  .msg { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+  <div class="app">
+
+<div class="hero">
+<div class="badge">セッション4</div><h1>事前ワーク</h1>
+<p class="lead">自分に許可を出す。<br>幸せを受け取る私になるワーク</p></div>
+<form id="sheet">
+<section class="sec"><h2>氏名とLINE名</h2>
+<div class="field"><label for="fullName">氏名 <span>必須</span></label><input type="text" id="fullName" name="fullName" autocomplete="name" required maxlength="150"></div>
+<div class="field"><label for="lineName">LINE名 <span>必須</span></label><p class="ask">このワークが届いたLINEに<br>表示されているお名前を書いてください。</p><input type="text" id="lineName" name="lineName" autocomplete="nickname" required maxlength="150"></div></section>
+<section class="sec"><h2><label for="q1">STEP 1｜自分の許せないことを見つける</label></h2><p class="ask" id="hint1">どんな時につい自分を責めてしまいますか？<br>自分のどんなところを許せないと感じますか？</p><p class="ask">例</p><ul class="examples"><li>ダラダラと時間を過ごしてしまう</li><li>やろうと思っていたことを後回しにしてしまう</li><li>休みの日に何もせず、一日が終わってしまう</li><li>自分のために時間を使いたいのに、うまく使えない</li><li>やりたいことがあるのに、なかなか行動できない</li></ul><textarea id="q1" name="q1" aria-describedby="hint1" required maxlength="10000" rows="4"></textarea></section>
+<section class="sec"><h2><label for="q2">STEP 2｜そのときの気持ちを知る</label></h2><p class="ask" id="hint2">それをしている時、またはした後、<br>どんな気持ちになりますか？</p><p class="ask">例えば、<br>「また今日も何もできなかった」<br>「時間を無駄にしてしまった」<br>「もっと有意義に過ごせばよかった」<br><br>出てくるキーワードは何ですか？</p><p class="ask">例</p><ul class="examples"><li>後悔</li><li>罪悪感</li><li>焦り</li><li>不安</li></ul><textarea id="q2" name="q2" aria-describedby="hint2" required maxlength="10000" rows="4"></textarea></section>
+<section class="sec"><h2><label for="q3">STEP 3｜その行動が持つメリットを知る</label></h2><p class="ask" id="hint3">その行動を選ぶことで、<br>得られているメリットや、<br>自分を守っているものがあるとしたら何でしょう？</p><p class="ask">例</p><ul class="examples"><li>自分の好きなことに没頭できる</li><li>誰にも気を遣わず、自分だけの時間を楽しめる</li><li>面倒なことを後回しにして、楽でいられる</li><li>何かを頑張らなくてもいいという安心感がある</li></ul><textarea id="q3" name="q3" aria-describedby="hint3" required maxlength="10000" rows="4"></textarea></section>
+<section class="sec"><h2><label for="q4">STEP 4｜自分に許可を出した先を想像する</label></h2><p class="ask" id="hint4">もし、その自分を責めなくてよくなったら、<br>どんな毎日になり、<br>どんな幸せを受け取れそうですか？</p><p class="ask">例</p><ul class="examples"><li>ダラダラした日も「今日は自分の時間を楽しめた」と思える</li><li>休むことに罪悪感を持たず、心からリラックスできる</li><li>自分の好きなことを楽しみながら、やりたいことにも取り組める</li><li>自分の選択に満足できるようになる</li><li>自分の時間を自分のために使えるようになる</li></ul><textarea id="q4" name="q4" aria-describedby="hint4" required maxlength="10000" rows="4"></textarea></section>
+<section class="sec"><h2><label for="q5">STEP 5｜これからの自分を選ぶ</label></h2><p class="ask" id="hint5">これから自分の時間を<br>どんなふうに過ごしたいですか？</p><p class="ask">例</p><ul class="examples"><li>休みたいときは、安心して休める自分</li><li>好きなことを、罪悪感なく楽しめる自分</li><li>自分の時間を大切にできる自分</li><li>やりたいことを、小さくても実行できる自分</li><li>できなかった自分を責めず、次の選択ができる自分</li></ul><textarea id="q5" name="q5" aria-describedby="hint5" required maxlength="10000" rows="4"></textarea><div class="field" style="margin-top:24px"><label for="q6">そのために、今日からできる小さなことは何でしょう？</label><textarea id="q6" name="q6" required maxlength="10000" rows="4"></textarea></div></section>
+<section class="sec"><p class="ask">ダラダラすることが悪いわけでも、<br>休むことが悪いわけでもありません。</p>
+<p class="ask">大切なのは、自分が本当はどうしたいのかを知り、<br>その気持ちを大切にした選択が<br>できるようになることです。</p>
+<p class="ask">自分を責めることを手放すことは、<br>自分を甘やかすこととは違います。</p>
+<p class="ask">自分の気持ちを理解し、<br>自分に必要なことを選んであげること。</p>
+<p class="ask">その小さな積み重ねが、<br>自分への信頼につながっていきます。</p>
+<p class="ask">自分の幸せを、自分に許してあげましょうね💞</p></section>
+<div class="sec"><button class="submit" id="submit" type="submit">回答を送信する</button><p id="status" role="status" aria-live="polite"></p></div></form>
+<section id="done" class="done" tabindex="-1"><h1>回答を受け付けました</h1><p><strong>ワークが終わったら、案内が届いたチャットにスタンプを1つ送ってください。</strong></p><pre class="msg" id="receipt"></pre></section></div>
+<script>
+const endpoint = "https://script.google.com/macros/s/AKfycbySALgotQS4kcMJe7uhTzxLnrAS8mJxzm4UTBJAufdIlhgSnBqFk7fJ0e0cFyXpG8Cb6g/exec";
+const form = document.getElementById("sheet");
+const button = document.getElementById("submit");
+const status = document.getElementById("status");
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (button.disabled) return;
+  const answers = Object.fromEntries(Array.from(new FormData(form), ([key, value]) => [key, value.trim()]));
+  if (Object.values(answers).some(value => !value)) {
+    status.textContent = "空欄があります。すべての項目をご確認ください。";
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "送信しています…";
+  try {
+    // Check the live version before sending answers. Older deployments default to Session 2.
+    const ready = await fetch(endpoint + "?session4Ready=1", { cache: "no-store" });
+    if (!ready.ok || (await ready.json()).session4Ready !== true) throw new Error("not-ready");
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify({ ...answers, session: 4 })
+    });
+    if (!response.ok) throw new Error("request");
+    const result = await response.json();
+    if (result.ok !== true || result.session !== 4) throw new Error("save");
+    const receipt = ["氏名：" + answers.fullName, "LINE名：" + answers.lineName];
+    for (let i = 1; i <= 6; i++) {
+      receipt.push(document.querySelector('label[for="q' + i + '"]').textContent + "\n" + answers["q" + i]);
+    }
+    document.getElementById("receipt").textContent = receipt.join("\n\n");
+    form.hidden = true;
+    const done = document.getElementById("done");
+    done.classList.add("is-on");
+    done.focus();
+  } catch (error) {
+    status.textContent = "送信を確認できませんでした。入力内容を残しています。時間をおいて再度お試しください。";
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
