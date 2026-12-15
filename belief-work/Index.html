@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ja"><head><base target="_top"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box}body{margin:0;background:#f8f4f8;color:#392638;font:16px/1.75 system-ui,sans-serif}main{max-width:780px;margin:auto;padding:40px 18px}header{border-bottom:1px solid #dacbdc;margin-bottom:24px}h1,h2{line-height:1.35}h1{font-family:serif;font-size:clamp(26px,5vw,42px)}section,details{background:white;border:1px solid #e3d7e4;border-radius:14px;padding:18px;margin:12px 0}label{display:block;margin:14px 0}input,textarea{display:block;width:100%;font:inherit;padding:9px;border:1px solid #a890ad;border-radius:7px;color:inherit}textarea{min-height:110px}button{font:inherit;background:#68466d;color:white;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;margin:4px 6px 4px 0}button:disabled{opacity:.55}summary{cursor:pointer;font-weight:bold}.submitted{color:#27614e}.copy{overflow-wrap:anywhere}pre{white-space:pre-wrap;font:inherit}#message{color:#982540}[hidden]{display:none!important}
-.source-copy p{white-space:pre-wrap;margin:0;line-height:1.65}.source-copy .sentence{margin-bottom:.42em}.source-copy .key{color:#a52138;font-weight:700;margin-top:.65em}.saved-copy{background:#f6f0f6;padding:12px;border-radius:8px;margin-top:12px}pre{overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap}nav button[aria-pressed=false]{background:#eee3ef;color:#392638}</style></head><body><main>
+.source-copy p{white-space:pre-wrap;margin:0;line-height:1.65}.source-copy .copy-block+.copy-block{margin-top:12px}.source-copy .sentence{margin-bottom:.42em}.source-copy .key{color:#a52138;font-weight:700;margin-top:.65em}.saved-copy{background:#f6f0f6;padding:12px;border-radius:8px;margin-top:12px}pre{overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap}nav button[aria-pressed=false]{background:#eee3ef;color:#392638}</style></head><body><main>
 <header><p>恋愛オーダー</p><h1>思い込みを手放す14日ワーク</h1></header>
 <p id="message" role="alert"></p>
 <section id="entry"><form id="access">
@@ -53,16 +53,46 @@ function add(parent, tag, value) {
   parent.append(element);
   return element;
 }
+function normalizedBody(paragraphs) {
+  const result = [];
+  let skipDuplicateDaySix = false;
+  for (const paragraph of paragraphs) {
+    if (paragraph.includes('と今日は、1日目に考えたことにつながっていそうな、昔言われた言葉やこれまでの経験を振り返ってみましょう。')) {
+      result.push('また、「私はこのままでいいのかな？」と考えやすい人は、母親から「早く結婚しなさい」「30歳までには」と言われてきたことがあるかもしれません。');
+      skipDuplicateDaySix = true;
+      continue;
+    }
+    if (skipDuplicateDaySix && (/^例）「嫌われているのかな？/.test(paragraph) || /^そうした経験を重ねる中で/.test(paragraph) || /^また「私はこのままでいいのかな？/.test(paragraph))) continue;
+    skipDuplicateDaySix = false;
+    result.push(paragraph);
+  }
+  return result;
+}
 function renderBody(parent, day) {
   if (!Array.isArray(day.body)) return;
   const copy = add(parent, 'div', '');
   copy.className = 'source-copy';
-  for (const line of day.body.flatMap(paragraph => paragraph.split('\n'))) {
+  const blockStart = /^(昨日は、|今日は、|このワークでは、|このように|ただ、|大切なのは、|本日のワークでは、|今日のワークでは、|【.+】$|書き終わったら、|明日は、|本日で|そして、ここから)/;
+  let block;
+  let kind;
+  for (const line of normalizedBody(day.body).flatMap(paragraph => paragraph.split('\n'))) {
     for (const sentence of line.split(/(?<=。)(?![」』）】]|$)|(?<=。[」』）】])(?!$)/)) {
       if (!sentence.trim()) continue;
-      const element = add(copy, 'p', sentence);
-      if (/。[」』）】]*$/.test(sentence.trim())) element.classList.add('sentence');
-      if (/^(【|[①②③④])/.test(sentence.trim())) element.classList.add('key');
+      const value = sentence.trim();
+      const key = /^(【|[①②③④])/.test(value);
+      const example = /^例[）):：]/.test(value);
+      const list = /^・/.test(value);
+      const newExample = value === '友だちから結婚の報告を聞いたとき、';
+      const nextKind = example || newExample || (kind === 'example' && !/^(このように|このことから|ここで|ただ、|大切なのは)/.test(value) && !key && !list)
+        ? 'example' : list ? 'list' : 'text';
+      if (!block || kind !== nextKind || key || blockStart.test(value)) {
+        block = add(copy, 'div', '');
+        block.className = 'copy-block copy-' + nextKind;
+      }
+      kind = nextKind;
+      const element = add(block, 'p', value);
+      if (/。[」』）】]*$/.test(value)) element.classList.add('sentence');
+      if (key) element.classList.add('key');
     }
   }
 }
