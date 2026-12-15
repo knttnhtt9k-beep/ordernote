@@ -29,12 +29,27 @@ function showAnswers(parent, day, values) {
     add(parent, 'p', values[index]).className = 'answer';
   });
 }
+function normalizedBody(paragraphs) {
+  const result = [];
+  let skipDuplicateDaySix = false;
+  for (const paragraph of paragraphs) {
+    if (paragraph.includes('と今日は、1日目に考えたことにつながっていそうな、昔言われた言葉やこれまでの経験を振り返ってみましょう。')) {
+      result.push('また、「私はこのままでいいのかな？」と考えやすい人は、母親から「早く結婚しなさい」「30歳までには」と言われてきたことがあるかもしれません。');
+      skipDuplicateDaySix = true;
+      continue;
+    }
+    if (skipDuplicateDaySix && (/^例）「嫌われているのかな？/.test(paragraph) || /^そうした経験を重ねる中で/.test(paragraph) || /^また「私はこのままでいいのかな？/.test(paragraph))) continue;
+    skipDuplicateDaySix = false;
+    result.push(paragraph);
+  }
+  return result;
+}
 function renderCopy(parent, paragraphs, dayIndex) {
-  const dayOneBreaks = new Set(['このワークでは、','友だちから結婚の報告を聞いたとき、','このように同じ出来事でも、','ただ、自分がそのとき何を考えていたのかは、','なので本日のワークでは、']);
+  const blockStart = /^(昨日は、|今日は、|このワークでは、|このように|ただ、|大切なのは、|本日のワークでは、|今日のワークでは、|【.+】$|書き終わったら、|明日は、|本日で|そして、ここから)/;
   const emphasis = /毎日1つずつ|何を考えて|どんな気持ちになって|どんな行動をしているのか|気持ちが動いた場面を1つ|実際に起きたこと|自分が考えたこと|本当はどうなってほしかった|これからの私/g;
   let block;
   let kind;
-  for (const line of paragraphs.flatMap(paragraph => paragraph.split('\n').flatMap(line => line.split(/(?<=。)(?![」』）】]|$)|(?<=。[」』）】])(?!$)/)))) {
+  for (const line of normalizedBody(paragraphs).flatMap(paragraph => paragraph.split('\n').flatMap(line => line.split(/(?<=。)(?![」』）】]|$)|(?<=。[」』）】])(?!$)/)))) {
     const value = line.trim();
     if (!value) { block = null; continue; }
     const heading = /^【.+】$/.test(value);
@@ -44,7 +59,7 @@ function renderCopy(parent, paragraphs, dayIndex) {
     const newExample = dayIndex === 0 && value === '友だちから結婚の報告を聞いたとき、';
     const nextKind = example || newExample || (kind === 'example' && !/^(このように|このことから|ここで|ただ、|大切なのは)/.test(value) && !heading && !question && !list)
       ? 'example' : list ? 'list' : 'text';
-    if (!block || kind !== nextKind || heading || question || (dayIndex === 0 && dayOneBreaks.has(value))) {
+    if (!block || kind !== nextKind || heading || question || blockStart.test(value)) {
       kind = nextKind;
       block = add(parent, 'div', '');
       block.className = 'copy-block copy-' + kind;
