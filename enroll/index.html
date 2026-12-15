@@ -245,10 +245,6 @@
       </p>
     </div>
 
-    <div class="warn" id="noPlan">
-      このページは、お送りした専用リンクから開いてください。リンクが違うと、どちらのプランか分からず送れません。
-    </div>
-
     <form id="enrollForm">
       <div class="field">
         <label for="lineName">LINE名 <span>必須</span></label>
@@ -637,12 +633,24 @@
   var isProfile = params.get("form") === "profile";
   var isSchedule = params.get("form") === "schedule";
   var showThanks = params.get("thanks") === "1";
-  var plans = { naimen: "内面セッションのみ", douga: "動画講座＋セッション" };
+  var plans = {
+    silver: "シルバープラン",
+    gold: "ゴールドプラン",
+    diamond: "ダイアモンドプラン",
+    naimen: "内面セッションのみ",
+    douga: "動画講座＋セッション"
+  };
   var thanksLine = {
     naimen: "https://utage-system.com/line/open/1kInmQ6wKArH",
     douga: "https://utage-system.com/line/open/gAx6qTEjAl8Q"
   };
-  var planLabels = { naimen: "【内面セッションプラン】", douga: "【動画講座付きプラン】" };
+  var planLabels = {
+    silver: "【シルバープラン】",
+    gold: "【ゴールドプラン】",
+    diamond: "【ダイアモンドプラン】",
+    naimen: "【内面セッションプラン】",
+    douga: "【動画講座付きプラン】"
+  };
   var planName = plans[raw] || "";
   var planLabel = planLabels[raw] || "";
   var programName = "【恋愛特化版】オーダーノート現実創造プログラム";
@@ -709,7 +717,6 @@
   var scheduleForm = document.getElementById("scheduleForm");
   var profileForm = document.getElementById("profileForm");
   var hero = document.getElementById("hero");
-  var noPlan = document.getElementById("noPlan");
   var enrollBtn = document.getElementById("enrollBtn");
   var scheduleBtn = document.getElementById("scheduleBtn");
   var profileBtn = document.getElementById("profileBtn");
@@ -746,7 +753,6 @@
     enrollForm.classList.add("form-hidden");
     scheduleForm.classList.add("form-hidden");
     profileForm.classList.add("form-hidden");
-    noPlan.classList.remove("is-on");
   }
   function showDone(id, title) {
     hero.style.display = "none";
@@ -825,7 +831,6 @@
   } else {
     profileForm.classList.add("form-hidden");
     scheduleForm.classList.add("form-hidden");
-    noPlan.classList.add("is-on");
     enrollBtn.disabled = true;
   }
 
