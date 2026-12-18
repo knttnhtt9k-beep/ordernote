@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   transcribe:
@@ -21,6 +22,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/616222183312/locations/global/workloadIdentityPools/githubtranscribe/providers/github-actions
+          service_account: ordernote-sheet-sync@cellular-syntax-514417-c5.iam.gserviceaccount.com
       - name: Restore Whisper model cache
         uses: actions/cache@v4
         with:
@@ -30,10 +36,9 @@ jobs:
         run: pip install -r transcription-worker/requirements.txt
       - name: Process the Drive queue
         env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
           TRANSCRIPTION_SHEET_TAB: 文字起こし
-          TRANSCRIPTION_DRIVE_FOLDER_ID: ${{ secrets.TRANSCRIPTION_DRIVE_FOLDER_ID }}
+          TRANSCRIPTION_DRIVE_FOLDER_ID: 1m_sWYAB024aNpGNgdpR3cfOyMVVohIpA
           WHISPER_MODEL: small
           MAX_FILES_PER_RUN: 2
         run: python transcription-worker/transcribe_drive.py
