@@ -32,6 +32,8 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: whisper-small-v1
+      - name: Install audio converter
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install worker
         run: pip install -r transcription-worker/requirements.txt
       - name: Process the Drive queue
