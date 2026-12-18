@@ -7,7 +7,6 @@ specified Google Sheet. No paid transcription API is called.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -17,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from faster_whisper import WhisperModel
+import google.auth
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
@@ -24,7 +24,6 @@ import io
 
 SHEET_ID = os.environ["TRANSCRIPTION_SHEET_ID"]
 FOLDER_ID = os.environ["TRANSCRIPTION_DRIVE_FOLDER_ID"]
-CREDS = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
 TAB = os.getenv("TRANSCRIPTION_SHEET_TAB", "文字起こし")
 MODEL = os.getenv("WHISPER_MODEL", "small")
 MAX_FILES = int(os.getenv("MAX_FILES_PER_RUN", "2"))
@@ -100,7 +99,16 @@ def to_wav(source: Path, output: Path) -> None:
 
 
 def main() -> None:
-    credentials = service_account.Credentials.from_service_account_info(CREDS, scopes=SCOPES)
+    # GitHub Actions uses short-lived OIDC credentials.  A JSON key remains
+    # supported only for local maintenance, never required in production.
+    key_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
+    if key_json:
+        import json
+        credentials = service_account.Credentials.from_service_account_info(
+            json.loads(key_json), scopes=SCOPES
+        )
+    else:
+        credentials, _ = google.auth.default(scopes=SCOPES)
     drive = build("drive", "v3", credentials=credentials, cache_discovery=False)
     sheets = build("sheets", "v4", credentials=credentials, cache_discovery=False)
     existing = sheets.spreadsheets().values().get(
