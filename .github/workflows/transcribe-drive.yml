@@ -2,7 +2,8 @@ name: Drive transcription queue
 
 on:
   schedule:
-    - cron: '*/20 * * * *'
+    # Private-repositoryの無料実行時間を圧迫しないよう、1時間ごとに確認する。
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 concurrency:
