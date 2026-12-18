@@ -1,19 +1,15 @@
 name: Drive transcription queue
-
 on:
   schedule:
-    # Private-repositoryの無料実行時間を圧迫しないよう、1時間ごとに確認する。
+    # 1時間ごとに、Driveと公開SNS URLの入力を確認する。
     - cron: '0 * * * *'
   workflow_dispatch:
-
 concurrency:
-  group: drive-transcription-queue
+  group: transcription-queue
   cancel-in-progress: false
-
 permissions:
   contents: read
   id-token: write
-
 jobs:
   transcribe:
     runs-on: ubuntu-latest
@@ -45,3 +41,10 @@ jobs:
           WHISPER_MODEL: small
           MAX_FILES_PER_RUN: 2
         run: python transcription-worker/transcribe_drive.py
+      - name: Process public SNS URL queue
+        env:
+          TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
+          TRANSCRIPTION_SHEET_TAB: 文字起こし
+          WHISPER_MODEL: small
+          MAX_URLS_PER_RUN: 2
+        run: python transcription-worker/transcribe_urls.py
