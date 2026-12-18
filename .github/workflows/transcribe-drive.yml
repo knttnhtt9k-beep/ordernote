@@ -11,6 +11,8 @@ permissions:
   contents: read
   id-token: write
 jobs:
+# Public SNS queue enabled
+
   transcribe:
     runs-on: ubuntu-latest
     timeout-minutes: 170
