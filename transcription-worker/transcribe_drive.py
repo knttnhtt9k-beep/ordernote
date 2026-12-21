@@ -13,10 +13,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.parse import urlparse, parse_qs
+from queue_safety import Archive, drive_id, key_for_drive, utf16_units, CHUNK_UNITS
+from isolated_media import isolated, DEFAULT_SECONDS
 
 
 SHEET_ID = os.getenv("TRANSCRIPTION_SHEET_ID", "")
@@ -55,21 +58,12 @@ def waiting_time(value: str) -> tuple[str, bool]:
     return f"{hours}時間{remainder}分", seconds >= 7200
 
 
+def sheet_rows(values, file_id):
+    return [index for index,row in enumerate(values[1:],2) if row and drive_id(row[0])==file_id]
+
 def sheet_row(values: list[list[str]], file_id: str) -> int | None:
-    for index, row in enumerate(values[1:], start=2):
-        if not row:
-            continue
-        try:
-            url = urlparse(str(row[0]))
-            if url.hostname != "drive.google.com" or url.scheme not in ("https", "http"):
-                continue
-        except ValueError:
-            continue
-        parts = url.path.split("/")
-        if (len(parts) >= 4 and parts[1:3] == ["file", "d"] and parts[3] == file_id
-                or parse_qs(url.query).get("id") == [file_id]):
-            return index
-    return None
+    matches=sheet_rows(values,file_id)
+    return matches[0] if matches else None
 
 
 def compact_summary(text: str) -> tuple[str, str]:
@@ -121,12 +115,14 @@ def append(sheets, values: list[str]) -> None:
 
 def download(drive, file_id: str, target: Path) -> None:
     from googleapiclient.http import MediaIoBaseDownload
-    request = drive.files().get_media(fileId=file_id)
+    request = drive.files().get_media(fileId=file_id,supportsAllDrives=True)
     with target.open("wb") as out:
         downloader = MediaIoBaseDownload(out, request)
         done = False
         while not done:
             _, done = downloader.next_chunk(num_retries=3)
+            if out.tell()>900*1024*1024:
+                raise RuntimeError("ファイル容量上限：元動画を短いファイルに分割してください。")
 
 
 def to_wav(source: Path, output: Path) -> None:
@@ -141,156 +137,216 @@ def to_wav(source: Path, output: Path) -> None:
 
 def main() -> None:
     import google.auth
-    from faster_whisper import WhisperModel
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
 
     if not SHEET_ID or not FOLDER_ID:
         raise RuntimeError("Missing transcription sheet or Drive folder ID")
-    # GitHub Actions uses short-lived OIDC credentials. A JSON key is optional
-    # for local maintenance only and is never required in production.
-    key_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
+    key_json=os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
     if key_json:
         import json
-        credentials = service_account.Credentials.from_service_account_info(
-            json.loads(key_json), scopes=SCOPES
-        )
+        credentials=service_account.Credentials.from_service_account_info(json.loads(key_json),scopes=SCOPES)
     else:
-        credentials, _ = google.auth.default(scopes=SCOPES)
+        credentials,_=google.auth.default(scopes=SCOPES)
+    drive=build("drive","v3",credentials=credentials,cache_discovery=False)
+    sheets=build("sheets","v4",credentials=credentials,cache_discovery=False)
+    archive=Archive(sheets,SHEET_ID)
+    started=time.monotonic()
+    issues=[]
 
-    drive = build("drive", "v3", credentials=credentials, cache_discovery=False)
-    sheets = build("sheets", "v4", credentials=credentials, cache_discovery=False)
-    existing = sheets.spreadsheets().values().get(
-        spreadsheetId=SHEET_ID, range=f"'{TAB}'!A:N"
-    ).execute().get("values", [])
+    def read_rows():
+        return sheets.spreadsheets().values().get(spreadsheetId=SHEET_ID,range=f"'{TAB}'!A:N").execute(num_retries=3).get("values",[])
+
+    def safe_update(row,values):
+        try:
+            return update(sheets,row,values)
+        except Exception as exc:
+            issues.append(f"{row}行目: Sheets書込み失敗（{type(exc).__name__}）")
+            return False
+
+    def normalized(row):
+        r=["" if x is None else str(x) for x in row]
+        return r+[""]*max(0,len(HEADERS)-len(r))
+
+    def retry_count(old,file_id):
+        if old[5]=="再処理希望" or (old[7] and drive_id(old[7])!=file_id):
+            return 0
+        return int(old[9]) if old[9].isdigit() else 0
+
+    def prior_error(old,file_id):
+        return "" if old[5]=="再処理希望" or (old[7] and drive_id(old[7])!=file_id) else old[10]
+
+    def status_row(item,status,attempt,error="",step="",text="",title=None,keywords="",summary=""):
+        file_id=item["id"]
+        url=f"https://drive.google.com/file/d/{file_id}/view"
+        modified=item.get("modifiedTime")
+        submitted=to_jst(modified).strftime("%Y-%m-%d %H:%M") if modified else now_jst()
+        wait=waiting_time(modified)[0] if modified else ""
+        return [url,title or item.get("name") or "Drive動画",text,keywords,summary,status,now_jst(),url,
+                "Google Drive投入",str(attempt),error[:400],step,submitted,wait]
+
+    def checkpoint(item):
+        try:
+            return archive.load(key_for_drive(item["id"],item.get("modifiedTime","")))
+        except Exception:
+            return None
+
+    def finish(item,targets,attempt,result):
+        title,text=result
+        key=key_for_drive(item["id"],item.get("modifiedTime",""))
+        try:
+            title,text=archive.save(key,title,text)
+            display,step=archive.display(key,title,text)
+        except Exception:
+            if utf16_units(text)>CHUNK_UNITS:
+                raise RuntimeError("全文保存庫への書込み失敗。全文はまだ保存されていません。")
+            display,step=text,"完了（保存庫への二重保存は未確認）"
+            print("::warning::保存庫の書込みに失敗したためメインシートへ直接保存します。")
+        summary,keywords=compact_summary(text)
+        for n in targets:
+            safe_update(n,status_row(item,"文字起こし完了（無料Whisper）",attempt,step=step,text=display,title=title,
+                                     keywords=keywords,summary=summary))
+
+    existing=read_rows()
     if not existing:
-        sheets.spreadsheets().values().update(
-            spreadsheetId=SHEET_ID, range=f"'{TAB}'!A1:N1", valueInputOption="RAW", body={"values": [HEADERS]}
-        ).execute()
-        existing = [HEADERS]
-    elif len(existing[0]) < len(HEADERS):
-        sheets.spreadsheets().values().update(
-            spreadsheetId=SHEET_ID, range=f"'{TAB}'!A1:N1", valueInputOption="RAW", body={"values": [HEADERS]}
-        ).execute()
-        existing[0] = HEADERS
+        sheets.spreadsheets().values().update(spreadsheetId=SHEET_ID,range=f"'{TAB}'!A1:N1",
+          valueInputOption="RAW",body={"values":[HEADERS]}).execute(num_retries=3)
+        existing=[HEADERS]
 
-    files = []
-    token = None
+    files={}
+    token=None
     while True:
-        options = dict(q=f"'{FOLDER_ID}' in parents and trashed = false",
-                       fields="nextPageToken,files(id,name,mimeType,modifiedTime,size)",
-                       orderBy="modifiedTime asc", pageSize=100)
+        options=dict(q=f"'{FOLDER_ID}' in parents and trashed = false",
+                     fields="nextPageToken,files(id,name,mimeType,modifiedTime,size)",
+                     orderBy="modifiedTime asc",pageSize=100,supportsAllDrives=True,includeItemsFromAllDrives=True)
         if token:
-            options["pageToken"] = token
-        response = drive.files().list(**options).execute(num_retries=3)
-        files.extend(response.get("files", []))
-        token = response.get("nextPageToken")
+            options["pageToken"]=token
+        page=drive.files().list(**options).execute(num_retries=3)
+        for item in page.get("files",[]):
+            if item.get("mimeType","").startswith(MEDIA_TYPES):
+                files[item["id"]]=item
+        token=page.get("nextPageToken")
         if not token:
             break
-    media_files = [f for f in files if f.get("mimeType", "").startswith(MEDIA_TYPES)]
 
-    # Every discovered file is visible in the sheet immediately, including files
-    # waiting behind the per-run processing limit.
-    pending = []
-    issues = []
-    for item in media_files:
-        file_id, name = item["id"], item["name"]
-        url = f"https://drive.google.com/file/d/{file_id}/view"
-        uploaded = to_jst(item["modifiedTime"]).strftime("%Y-%m-%d %H:%M")
-        wait, delayed = waiting_time(item["modifiedTime"])
-        row = sheet_row(existing, file_id)
-        old = list(existing[row - 1]) if row else []
-        old += [""] * (len(HEADERS) - len(old))
-        complete = bool(str(old[2]).strip())
-        if complete:
+    # Process Drive URLs explicitly entered in this queue even if the file was
+    # not placed in the intake folder. Access remains subject to existing permissions.
+    for n,raw in enumerate(existing[1:],2):
+        row=normalized(raw)
+        fid=drive_id(row[0])
+        if not fid or fid in files or row[2].strip():
             continue
-        # Replacing a failed public URL with this Drive URL is an explicit
-        # new source, so inherited SNS retry counts must not prevent recovery.
-        if old[7] and sheet_row([[], [old[7]]], file_id) is None:
-            old[5:14] = [""] * 9
-        retries = int(old[9]) if str(old[9]).isdigit() else 0
-        if retries >= 3:
-            if old[5] == "処理中":
-                failed = [url, name, "", "", "", "要確認：3回連続エラー", now_jst(), url,
-                          "Google Drive投入", str(retries), "前回の処理が中断されました。",
-                          "元動画・音声ファイルを確認してください。", uploaded, wait]
-                if update(sheets, row, failed):
-                    issues.append(f"{row}行目: 3回処理失敗")
+        if row[5].startswith("要対応：Drive") and drive_id(row[7])==fid:
             continue
-
-        status = f"遅延：待機{wait}" if delayed else f"待機中：{wait}"
-        next_step = f"投入から{wait}待機中。次回の自動実行で順次処理します。"
-        waiting = [url, name, "", "", "", status, now_jst(), url, "Google Drive投入", str(retries), old[10], next_step, uploaded, wait]
-        if row:
-            if not update(sheets, row, waiting):
-                continue
-            existing[row - 1] = waiting
-        else:
-            append(sheets, waiting)
-            # Drive append may skip empty rows; use actual sheet row positions.
-            existing = sheets.spreadsheets().values().get(
-                spreadsheetId=SHEET_ID, range=f"'{TAB}'!A:N"
-            ).execute(num_retries=3).get("values", [])
-            row = sheet_row(existing, file_id)
-            if row is None:
-                raise RuntimeError("Drive item was appended but could not be located.")
-        pending.append((retries, item))
-
-    if not pending:
-        print("No untranscribed files.")
-        if issues:
-            raise SystemExit(1)
-        return
-
-    model = None
-    pending.sort(key=lambda entry: entry[0])
-    for _, item in pending[:MAX_FILES]:
-        file_id, name = item["id"], item["name"]
-        url = f"https://drive.google.com/file/d/{file_id}/view"
-        uploaded = to_jst(item["modifiedTime"]).strftime("%Y-%m-%d %H:%M")
-        wait, _ = waiting_time(item["modifiedTime"])
-        row = sheet_row(existing, file_id)
-        if row is None:
-            continue
-        old = list(existing[row - 1])
-        old += [""] * (len(HEADERS) - len(old))
-        attempt = (int(old[9]) if str(old[9]).isdigit() else 0) + 1
-        base = [url, name, "", "", "", "処理中", now_jst(), url, "Google Drive投入", str(attempt), "", "文字起こしを実行中です。", uploaded, wait]
-        if not update(sheets, row, base):
-            continue
-        existing[row - 1] = base
         try:
-            if model is None:
-                model = WhisperModel(MODEL, device="cpu", compute_type="int8")
-            with tempfile.TemporaryDirectory() as directory:
-                raw = Path(directory) / "source"
-                wav = Path(directory) / "audio.wav"
-                download(drive, file_id, raw)
-                to_wav(raw, wav)
-                segments, _ = model.transcribe(str(wav), language="ja", vad_filter=True, beam_size=5)
-                text = "\n".join(segment.text.strip() for segment in segments).strip()
-            if not text:
-                raise RuntimeError("音声を認識できませんでした")
-            if len(text) > 49000:
-                raise RuntimeError("文字数上限：1セルに保存できません。元ファイルを分割してください。")
-            summary, keywords = compact_summary(text)
-            done = [url, name, text, keywords, summary, "文字起こし完了（無料Whisper）", now_jst(), url, "Google Drive投入", str(attempt), "", "完了：元ファイルはDriveに保存されています。", uploaded, wait]
-            if update(sheets, row, done):
-                print(f"DONE: row {row}")
+            item=drive.files().get(fileId=fid,fields="id,name,mimeType,modifiedTime,size,trashed",supportsAllDrives=True).execute(num_retries=3)
+            if item.get("trashed") or not item.get("mimeType","").startswith(MEDIA_TYPES):
+                raise RuntimeError("音声・動画ファイルではない、または削除済みです。")
+            files[fid]=item
         except Exception as exc:
-            next_step = "次回の自動実行で再試行します。" if attempt < 3 else "3回連続で失敗しました。元動画・音声ファイルが再生できるか確認してください。"
-            status = "要再実行：処理エラー" if attempt < 3 else "要確認：3回連続エラー"
-            failed = [url, name, "", "", "", status, now_jst(), url, "Google Drive投入", str(attempt), str(exc)[:400], next_step, uploaded, wait]
-            update(sheets, row, failed)
-            message = f"Drive文字起こし {row}行目: {status}"
-            issues.append(message)
-            print(f"::error::{message}", file=sys.stderr)
+            err=str(exc)
+            code=getattr(getattr(exc,"resp",None),"status",None)
+            count=retry_count(row,fid)+1
+            terminal=code in (401,403,404) or "音声・動画ファイルではない" in err or count>=3
+            status="要対応：Drive権限・ファイル確認" if terminal else f"再試行待ち：Drive情報取得（{count}/3）"
+            item={"id":fid,"name":row[1] or "Drive動画"}
+            safe_update(n,status_row(item,status,count,error=err,step="共有権限とファイルを確認し、修正後F列を再処理希望にしてください。" if terminal else "次回の自動確認で再試行します。"))
+            issues.append(f"{n}行目: {status}")
 
+    pending=[]
+    for item in files.values():
+        fid=item["id"]
+        all_rows=sheet_rows(existing,fid)
+        if not all_rows:
+            waiting=status_row(item,"処理待ち",0,step="次回の自動実行で順次処理します。")
+            try:
+                append(sheets,waiting)
+            except Exception:
+                # Never blindly repeat an uncertain append.
+                existing=read_rows()
+                if not sheet_rows(existing,fid):
+                    issues.append("Drive新規行の追加失敗")
+                    continue
+            existing=read_rows()
+            all_rows=sheet_rows(existing,fid)
+            if not all_rows:
+                issues.append("Drive新規行の位置確認失敗")
+                continue
+        targets=[n for n in all_rows if not normalized(existing[n-1])[2].strip()]
+        if not targets:
+            continue
+        # A completed checkpoint or verified normal-text sibling row can recover
+        # duplicate Drive submissions without an additional paid/CPU job.
+        cached=checkpoint(item)
+        if not cached:
+            for n in all_rows:
+                old=normalized(existing[n-1])
+                if old[2].strip() and "文字起こし完了" in old[5] and "無料Whisper" in old[5] and drive_id(old[7])==fid and not old[2].startswith("【全文は"):
+                    cached=(old[1] or item["name"],old[2])
+                    break
+        if cached:
+            try:
+                finish(item,targets,0,cached)
+            except Exception as exc:
+                issues.append(f"Drive {targets[0]}行目: {type(exc).__name__}")
+            continue
+        eligible=[]
+        for n in targets:
+            old=normalized(existing[n-1])
+            same_source=drive_id(old[7])==fid
+            if old[5].startswith("要対応：") and same_source:
+                continue
+            count=retry_count(old,fid)
+            if count>=3:
+                if old[5]=="処理中":
+                    safe_update(n,status_row(item,"要対応：3回処理中断",count,error="前回の処理が中断されました。",
+                     step="元ファイルを確認し、必要なら分割後F列を再処理希望にしてください。"))
+                    issues.append(f"{n}行目: 3回処理中断")
+                continue
+            if int(item.get("size") or 0)>900*1024*1024:
+                safe_update(n,status_row(item,"要対応：容量上限",count,error="900MiB超のファイル",
+                                         step="元動画を短く分割して再投入してください。"))
+                issues.append(f"{n}行目: 容量上限")
+                continue
+            wait,delayed=waiting_time(item["modifiedTime"])
+            if safe_update(n,status_row(item,"遅延：待機"+wait if delayed else "待機中："+wait,count,
+                           error=prior_error(old,fid),step="次回の自動実行で順次処理します。")):
+                eligible.append((n,count))
+        if eligible:
+            pending.append((0 if waiting_time(item["modifiedTime"])[1] else 1,max(c for _,c in eligible),item,eligible))
+
+    pending.sort(key=lambda entry:(entry[0],entry[1]))
+    processed=0
+    for _,previous,item,eligible in pending[:MAX_FILES]:
+        if processed and 3600-(time.monotonic()-started)<DEFAULT_SECONDS+60:
+            break
+        primary=eligible[0][0]
+        attempt=previous+1
+        if not safe_update(primary,status_row(item,"処理中",attempt,step="文字起こしを実行中です。")):
+            continue
+        processed+=1
+        try:
+            result=isolated(item["id"],"drive",item["name"])
+            finish(item,[n for n,_ in eligible],attempt,result)
+        except Exception as exc:
+            err=str(exc)
+            oversized=any(x in err for x in ("ファイル容量上限","音声時間上限","処理時間上限"))
+            status="要対応：長尺・容量上限" if oversized else "要対応：3回失敗" if attempt>=3 else "再試行待ち"
+            step="元動画を短く分割して再投入してください。" if oversized else (
+                 "元ファイルを確認しF列を再処理希望にしてください。" if attempt>=3 else "次回自動実行で再試行します。")
+            for n,_ in eligible:
+                safe_update(n,status_row(item,status,attempt,error=err,step=step))
+            issues.append(f"{primary}行目: {status}")
+
+    summary_path=os.getenv("GITHUB_STEP_SUMMARY")
+    message=f"Drive文字起こし: 待機 {len(pending)}件 / 実行 {processed}件"
+    print(message)
+    if summary_path:
+        with open(summary_path,"a",encoding="utf-8") as out:
+            out.write(message+"\n\n"+"\n".join(issues)+"\n")
+    for issue in issues:
+        print("::error::"+issue,file=sys.stderr)
     if issues:
-        summary_path = os.getenv("GITHUB_STEP_SUMMARY")
-        if summary_path:
-            with open(summary_path, "a", encoding="utf-8") as out:
-                out.write("Drive文字起こしエラー：\n\n" + "\n".join(issues) + "\n")
         raise SystemExit(1)
 
 
