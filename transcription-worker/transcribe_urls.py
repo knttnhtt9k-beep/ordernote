@@ -11,11 +11,12 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
+from queue_safety import Archive, canonical_sns, key_for_sns, drive_id, utf16_units, CHUNK_UNITS
+from isolated_media import isolated, DEFAULT_SECONDS
 
 TAB = os.getenv("TRANSCRIPTION_SHEET_TAB", "文字起こし")
 JST = ZoneInfo("Asia/Tokyo")
 MAX_ATTEMPTS = 3
-MAX_CELLS_TEXT = 49000
 LIMIT = int(os.getenv("MAX_URLS_PER_RUN", "6"))
 MODEL = os.getenv("WHISPER_MODEL", "small")
 SOURCES = {
@@ -106,6 +107,8 @@ def normalize(row):
     # Reset old tracking only if H explicitly identifies a different source.
     if row[7] and row[7].strip() != row[0].strip():
         row[5:14] = [""] * 9
+    if row[5] == "再処理希望" and not row[2].strip():
+        row[5:14] = [""] * 9
     return row
 
 
@@ -135,6 +138,27 @@ class Sheet:
     def __init__(self, service, spreadsheet_id):
         self.values = service.spreadsheets().values()
         self.id = spreadsheet_id
+        self.archive = Archive(service, spreadsheet_id)
+
+    def lookup(self,url):
+        try:
+            return self.archive.load(key_for_sns(url))
+        except Exception:
+            return None
+
+    def prepare_result(self,url,result):
+        key=key_for_sns(url)
+        title,text=result
+        try:
+            title,text=self.archive.save(key,title,text)
+        except Exception:
+            if utf16_units(text)>CHUNK_UNITS:
+                raise RuntimeError("全文保存庫への書込み失敗。全文はまだ保存されていません。")
+            # Keep short results usable if archive access is temporarily unavailable.
+            print("::warning::保存庫の書込みに失敗したため、短い本文をメインシートへ直接保存します。")
+            return [title,text],"完了（保存庫への二重保存は未確認）"
+        display,step=self.archive.display(key,title,text)
+        return [title,display],step
 
     def rows(self):
         return self.values.get(spreadsheetId=self.id, range=a1("A2:N")).execute(num_retries=3).get("values", [])
@@ -173,7 +197,7 @@ def download(url, directory):
     p = subprocess.run(
         ["yt-dlp", "--no-playlist", "--no-warnings", "--no-progress",
          "--restrict-filenames", "--socket-timeout", "30", "--retries", "2",
-         "--fragment-retries", "2", "--write-info-json", "-f", "bestaudio/best",
+         "--fragment-retries", "2", "--max-filesize", "900M", "--write-info-json", "-f", "bestaudio/best",
          "-o", out, "--", url],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600,
     )
@@ -207,23 +231,8 @@ def to_wav(source, directory):
 
 
 def default_processor():
-    whisper = None
-
     def process(url, fallback):
-        nonlocal whisper
-        with tempfile.TemporaryDirectory() as directory:
-            source, title = download(url, directory)
-            wav = to_wav(source, directory)
-            if whisper is None:
-                from faster_whisper import WhisperModel
-                whisper = WhisperModel(MODEL, device="cpu", compute_type="int8")
-            segments, _ = whisper.transcribe(str(wav), language="ja", vad_filter=True, beam_size=5)
-            text = "\n".join(s.text.strip() for s in segments if s.text.strip()).strip()
-        if not text:
-            raise RuntimeError(MISSING_AUDIO)
-        if len(text) > MAX_CELLS_TEXT:
-            raise RuntimeError("文字数上限：1セルに保存できません。元ファイルを分割してください。")
-        return [title or fallback, text]
+        return isolated(url, "sns", fallback)
     return process
 
 
@@ -236,74 +245,132 @@ def report(message, error=False):
 
 
 def run(sheet, process, limit=LIMIT, budget_seconds=2500):
-    queue = []
-    issues = []
-    terminal_count = 0
+    queue, issues = [], []
+    terminal_count = completed = attempted = 0
     started = time.monotonic()
-    for n, raw in enumerate(sheet.rows(), start=2):
-        row = normalize(raw)
-        url = row[0].strip()
-        service = platform(url)
-        if not service or row[2].strip():
+    raw_rows = sheet.rows()
+    # Reuse only clearly completed (not partial/manual placeholder) historical SNS results.
+    verified = {}
+    for raw in raw_rows:
+        r=pad(raw)
+        if platform(r[0]) and r[2].strip() and "文字起こし完了" in r[5] and "無料Whisper" in r[5] and r[7] and canonical_sns(r[7])==canonical_sns(r[0]) and not r[2].startswith("【全文は"):
+            verified[canonical_sns(r[0])]=(r[1],r[2])
+
+    def write(n,url,meta,result=None):
+        try:
+            return sheet.write(n,url,meta,result)
+        except Exception as exc:
+            # Do not process a row if it cannot be marked in progress; do not hide failure.
+            issues.append(f"{n}行目: Sheets書込み失敗（{type(exc).__name__}）")
+            return False
+
+    def lookup(url):
+        cached=verified.get(canonical_sns(url))
+        if cached:
+            return list(cached)
+        if hasattr(sheet,"lookup"):
+            result=sheet.lookup(url)
+            if result:
+                return list(result)
+        return None
+
+    def complete(n,url,row,kind,attempt,result):
+        nonlocal completed
+        try:
+            # Archive and verify before the main row. If the row update fails, the
+            # next run can recover from this checkpoint without repeating Whisper.
+            if hasattr(sheet,"prepare_result"):
+                display,step=sheet.prepare_result(url,result)
+            else:
+                display,step=result,"完了"
+        except Exception as exc:
+            return fail(n,url,row,kind,attempt,exc)
+        if write(n,url,state(row,status=f"文字起こし完了（{kind.replace(' 公開URL','')}／無料Whisper）",
+                            attempt=attempt,kind=kind,nextstep=step),display):
+            completed+=1
+            verified[canonical_sns(url)]=result
+            return True
+        return False
+
+    def fail(n,url,row,kind,attempt,exc):
+        error=" ".join(str(exc).splitlines())[:900]
+        blocked=is_access_error(error)
+        oversized=any(x in error for x in ("ファイル容量上限","音声時間上限","処理時間上限"))
+        terminal=blocked or oversized or attempt>=MAX_ATTEMPTS
+        status=("要対応：取得制限" if blocked else "要対応：長尺・容量上限" if oversized
+                else "要対応：3回失敗" if terminal else f"再試行待ち（{attempt}/{MAX_ATTEMPTS}）")
+        step=("元動画を短く分割して再投入してください。" if oversized else FALLBACK if terminal
+              else "次回の自動確認で再試行します。")
+        write(n,url,state(row,status=status,attempt=attempt,error=error,kind=kind,nextstep=step))
+        issues.append(f"{n}行目: {status}")
+        return False
+
+    for n,raw in enumerate(raw_rows,2):
+        row=normalize(raw)
+        url=row[0].strip()
+        if not url or row[2].strip():
             continue
-        kind = f"{service} 公開URL"
-        attempt = attempts(row)
-        action = disposition(row)
-        if action == "terminal":
-            terminal_count += 1
+        service=platform(url)
+        if not service:
+            if drive_id(url):
+                continue  # handled by Drive worker
+            if row[5]!="要対応：URL形式":
+                write(n,url,state(row,status="要対応：URL形式",attempt=0,error="対応する動画・音声URLとして認識できません。",
+                                  kind="URL入力",nextstep="公開SNS投稿URLまたはDriveの音声・動画共有URLを確認してください。"))
+                issues.append(f"{n}行目: URL形式")
             continue
-        if action in ("blocked", "exhausted"):
-            blocked = action == "blocked"
-            status = "要対応：取得制限" if blocked else "要対応：3回失敗"
-            count = max(1, attempt) if blocked else MAX_ATTEMPTS
-            if sheet.write(n, url, state(row, status=status, attempt=count, error=row[10], kind=kind, nextstep=FALLBACK)):
+        kind=f"{service} 公開URL"
+        attempt=attempts(row)
+        # Recover already saved text even if a previous write failed at attempt 3.
+        cached=lookup(url)
+        if cached:
+            complete(n,url,row,kind,attempt,cached)
+            continue
+        action=disposition(row)
+        if action=="terminal":
+            terminal_count+=1
+            continue
+        if action in ("blocked","exhausted"):
+            blocked=action=="blocked"
+            status="要対応：取得制限" if blocked else "要対応：3回失敗"
+            count=max(1,attempt) if blocked else MAX_ATTEMPTS
+            if write(n,url,state(row,status=status,attempt=count,error=row[10],kind=kind,nextstep=FALLBACK)):
                 issues.append(f"{n}行目: {status}")
             continue
-        if row[5] != "処理中":
-            label = f"再試行待ち（{attempt}/{MAX_ATTEMPTS}）" if attempt else "処理待ち"
-            if wait_minutes(first_seen(row)) >= 120:
-                label = "遅延：" + label
-            meta = state(row, status=label, attempt=attempt, error=row[10], kind=kind,
-                         nextstep="次回の自動処理で順次実行します。")
-            sheet.write(n, url, meta)
-            row[12] = meta[7]
-        queue.append((attempt, n, url, kind, row))
+        if row[5]!="処理中":
+            label=f"再試行待ち（{attempt}/{MAX_ATTEMPTS}）" if attempt else "処理待ち"
+            if wait_minutes(first_seen(row))>=120:
+                label="遅延："+label
+            meta=state(row,status=label,attempt=attempt,error=row[10],kind=kind,nextstep="次回の自動処理で順次実行します。")
+            if not write(n,url,meta):
+                continue
+            row[12]=meta[7]
+        queue.append((attempt,n,url,kind,row))
 
-    # Fresh work first, then prior retries; one inaccessible URL never owns the queue.
-    queue.sort(key=lambda job: (job[0], job[1]))
-    completed = attempted = 0
-    for previous, n, url, kind, row in queue[:limit]:
-        if time.monotonic() - started >= budget_seconds:
+    # Aged retries get priority once 4h old, so continuous fresh work cannot starve them.
+    queue.sort(key=lambda job:(0 if wait_minutes(first_seen(job[4]))>=240 else 1,job[0],job[1]))
+    for previous,n,url,kind,row in queue[:limit]:
+        remaining=budget_seconds-(time.monotonic()-started)
+        if remaining<0 or (attempted and remaining<DEFAULT_SECONDS+60):
             break
-        attempt = previous + 1
-        if not sheet.write(n, url, state(row, status="処理中", attempt=attempt,
-                                         kind=kind, nextstep="音声取得・文字起こし中")):
+        cached=lookup(url)
+        if cached:
+            complete(n,url,row,kind,previous,cached)
             continue
-        attempted += 1
+        attempt=previous+1
+        if not write(n,url,state(row,status="処理中",attempt=attempt,kind=kind,nextstep="音声取得・文字起こし中")):
+            continue
+        attempted+=1
         try:
-            result = process(url, kind.replace(" 公開URL", "動画"))
+            result=process(url,kind.replace(" 公開URL","動画"))
         except Exception as exc:
-            error = " ".join(str(exc).splitlines())[:900]
-            blocked = is_access_error(error)
-            too_long = "文字数上限" in error
-            terminal = blocked or too_long or attempt >= MAX_ATTEMPTS
-            status = ("要対応：取得制限" if blocked else "要対応：文字数上限" if too_long
-                      else "要対応：3回失敗" if terminal else f"再試行待ち（{attempt}/{MAX_ATTEMPTS}）")
-            nextstep = FALLBACK if terminal else "次回の自動確認で再試行します。"
-            if too_long:
-                nextstep = "元音声を短く分割して投入し直してください。"
-            sheet.write(n, url, state(row, status=status, attempt=attempt,
-                                      error=error, kind=kind, nextstep=nextstep))
-            issues.append(f"{n}行目: {status}")
+            fail(n,url,row,kind,attempt,exc)
             continue
-        if sheet.write(n, url, state(row, status=f"文字起こし完了（{kind.replace(' 公開URL', '')}／無料Whisper）",
-                                     attempt=attempt, kind=kind, nextstep="完了"), result):
-            completed += 1
+        complete(n,url,row,kind,attempt,result)
 
-    report(f"SNS文字起こし: 待機 {len(queue)}件 / 実行 {attempted}件 / 完了 {completed}件 / 未着手上限 {len(queue) - attempted}件 / 既知の要対応 {terminal_count}件")
+    report(f"SNS文字起こし: 待機 {len(queue)}件 / 実行 {attempted}件 / 完了 {completed}件 / 既知の要対応 {terminal_count}件")
     for issue in issues:
-        report(issue, error=True)
-    # Report newly failed work to GitHub Actions instead of a misleading green run.
+        report(issue,error=True)
     return 1 if issues else 0
 
 
