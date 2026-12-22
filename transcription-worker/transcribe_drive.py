@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlparse, parse_qs
 from queue_safety import Archive, drive_id, key_for_drive, utf16_units, CHUNK_UNITS
 from isolated_media import isolated, DEFAULT_SECONDS
+from transcript_metadata import extract_metadata
 
 
 SHEET_ID = os.getenv("TRANSCRIPTION_SHEET_ID", "")
@@ -66,23 +67,10 @@ def sheet_row(values: list[list[str]], file_id: str) -> int | None:
     return matches[0] if matches else None
 
 
-def compact_summary(text: str) -> tuple[str, str]:
-    clean = re.sub(r"\s+", " ", text).strip()
-    sentences = re.split(r"(?<=[。！？])", clean)
-    summary = "".join(s for s in sentences if s.strip())[:420]
-    words = re.findall(r"[一-龠ぁ-んァ-ヶー]{2,}", clean)
-    stop = {"これ", "それ", "ため", "こと", "よう", "もの", "です", "ます", "さん", "いる", "ある", "する"}
-    ranked: list[str] = []
-    for word in words:
-        if word not in stop and word not in ranked:
-            ranked.append(word)
-    return summary or "要約を生成できませんでした。", "、".join(ranked[:8])
-
-
 def update(sheets, row: int, values: list[str]) -> bool:
     # Only update a still-matching row; do not overwrite a new URL or a transcript.
     current = sheets.spreadsheets().values().get(
-        spreadsheetId=SHEET_ID, range=f"'{TAB}'!A{row}:N{row}"
+        spreadsheetId=SHEET_ID, range=f"'{TAB}'!A{row}:N{row}", valueRenderOption="FORMULA"
     ).execute(num_retries=3).get("values", [])
     current = list(current[0]) if current else []
     current += [""] * (len(HEADERS) - len(current))
@@ -90,16 +78,25 @@ def update(sheets, row: int, values: list[str]) -> bool:
     if sheet_row([[], current], file_id) is None or str(current[2]).strip():
         print(f"Row {row} changed during processing; not overwritten.")
         return False
-    values = list(values)
+    data = [
+        {"range": f"'{TAB}'!B{row}:C{row}", "values": [values[1:3]]},
+        {"range": f"'{TAB}'!F{row}:N{row}", "values": [values[5:14]]},
+    ]
+    # Metadata is filled only when the cell has no user-entered value/formula.
+    # A formula that displays an empty string is not an empty input cell.
     for col in (3, 4):
-        if current[col]:
-            values[col] = current[col]
-    sheets.spreadsheets().values().update(
-        spreadsheetId=SHEET_ID,
-        range=f"'{TAB}'!B{row}:N{row}",
-        valueInputOption="RAW",
-        body={"values": [values[1:]]},
+        if current[col] in ("", None) and values[col]:
+            data.append({"range": f"'{TAB}'!{chr(65+col)}{row}", "values": [[values[col]]]})
+    sheets.spreadsheets().values().batchUpdate(
+        spreadsheetId=SHEET_ID, body={"valueInputOption": "RAW", "data": data}
     ).execute(num_retries=3)
+    if values[2]:
+        try:
+            from transcript_layout import set_transcript_row_height
+            set_transcript_row_height(sheets, SHEET_ID, TAB, row, values[0], values[2])
+        except Exception as exc:
+            # A presentation failure must not invalidate a saved transcript.
+            print(f"::warning::{row}行目: 行表示の自動調整を確認できません ({type(exc).__name__})")
     return True
 
 
@@ -202,7 +199,7 @@ def main() -> None:
                 raise RuntimeError("全文保存庫への書込み失敗。全文はまだ保存されていません。")
             display,step=text,"完了（保存庫への二重保存は未確認）"
             print("::warning::保存庫の書込みに失敗したためメインシートへ直接保存します。")
-        summary,keywords=compact_summary(text)
+        keywords,summary=extract_metadata(text)
         for n in targets:
             safe_update(n,status_row(item,"文字起こし完了（無料Whisper）",attempt,step=step,text=display,title=title,
                                      keywords=keywords,summary=summary))
@@ -352,4 +349,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
