@@ -70,6 +70,14 @@ jobs:
           WHISPER_MODEL: small
           MAX_FILES_PER_RUN: 4
         run: python transcription-worker/transcribe_drive.py
+      - name: Repair missing keywords and summaries
+        id: metadata
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.queue_tests.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
+          TRANSCRIPTION_SHEET_TAB: 文字起こし
+        run: python transcription-worker/backfill_metadata.py
       - name: Record transcription result and queue status
         if: ${{ always() && steps.install.outcome == 'success' }}
         timeout-minutes: 3
@@ -78,4 +86,6 @@ jobs:
           TRANSCRIPTION_SHEET_TAB: 文字起こし
           SNS_OUTCOME: ${{ steps.sns.outcome }}
           DRIVE_OUTCOME: ${{ steps.drive_queue.outcome }}
+          METADATA_OUTCOME: ${{ steps.metadata.outcome }}
         run: python transcription-worker/queue_health.py finish
+

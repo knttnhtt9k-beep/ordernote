@@ -47,7 +47,10 @@ def isolated(source, kind, fallback, seconds=DEFAULT_SECONDS):
             raise RuntimeError(payload["error"])
         if proc.returncode or not payload.get("text"):
             raise RuntimeError("音声認識処理が正常終了しませんでした。")
-        return [payload["title"],payload["text"]]
+        result=[payload["title"],payload["text"]]
+        if kind=="sns":
+            result.append(payload.get("method", "whisper"))
+        return result
 
 def child(req, dest):
     try:
@@ -56,7 +59,13 @@ def child(req, dest):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
             if item["kind"]=="sns":
-                from transcribe_urls import download, to_wav
+                from transcribe_urls import download, public_captions, to_wav
+                captions=public_captions(item["source"],folder)
+                if captions:
+                    name,text=captions
+                    dest.write_text(json.dumps({"title":name or item["fallback"],"text":text,
+                                                "method":"captions"},ensure_ascii=False),encoding="utf-8")
+                    return
                 source,title=download(item["source"],folder)
                 name=title or name
                 if source.stat().st_size>MAX_MEDIA_BYTES:
@@ -89,9 +98,10 @@ def child(req, dest):
             text="\n".join(s.text.strip() for s in segments if s.text.strip()).strip()
         if not text:
             raise RuntimeError("音声を認識できませんでした")
-        dest.write_text(json.dumps({"title":name,"text":text},ensure_ascii=False),encoding="utf-8")
+        dest.write_text(json.dumps({"title":name,"text":text,"method":"whisper"},ensure_ascii=False),encoding="utf-8")
     except Exception as e:
         dest.write_text(json.dumps({"error":" ".join(str(e).splitlines())[:900]},ensure_ascii=False),encoding="utf-8")
 
 if __name__=="__main__":
     child(Path(sys.argv[1]),Path(sys.argv[2]))
+
