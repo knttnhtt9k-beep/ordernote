@@ -2,4 +2,5 @@ faster-whisper==1.1.1
 google-api-python-client==2.156.0
 google-auth==2.37.0
 google-auth-httplib2==0.2.0
-yt-dlp>=2025.1.15
+yt-dlp==2026.12.12
+

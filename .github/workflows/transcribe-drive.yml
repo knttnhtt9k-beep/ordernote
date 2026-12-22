@@ -1,9 +1,14 @@
 name: Drive transcription queue
 on:
   schedule:
-    # 1時間ごとに、Driveと公開SNS URLの入力を確認する。
-    - cron: '0 * * * *'
+    # 毎時00分の混雑を避け、20分ごとに確認する（GitHubによる遅延はあり得る）。
+    - cron: '7,27,47 * * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/transcribe-drive.yml
+      - transcription-worker/**
 concurrency:
   group: transcription-queue
   cancel-in-progress: false
@@ -11,11 +16,9 @@ permissions:
   contents: read
   id-token: write
 jobs:
-# Public SNS queue enabled
-
   transcribe:
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 145
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,19 +37,45 @@ jobs:
       - name: Install audio converter
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install worker
+        id: install
         run: pip install -r transcription-worker/requirements.txt
+      - name: Test queue recovery
+        id: queue_tests
+        run: python -m unittest discover -s transcription-worker -p "test_*.py"
+      - name: Record transcription heartbeat
+        id: heartbeat
+        env:
+          TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
+          TRANSCRIPTION_SHEET_TAB: 文字起こし
+        run: python transcription-worker/queue_health.py start
+      - name: Process public SNS URL queue
+        id: sns
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.queue_tests.outcome == 'success' }}
+        timeout-minutes: 50
+        env:
+          TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
+          TRANSCRIPTION_SHEET_TAB: 文字起こし
+          WHISPER_MODEL: small
+          MAX_URLS_PER_RUN: 6
+        run: python transcription-worker/transcribe_urls.py
+
       - name: Process the Drive queue
+        id: drive_queue
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.queue_tests.outcome == 'success' }}
+        timeout-minutes: 70
         env:
           TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
           TRANSCRIPTION_SHEET_TAB: 文字起こし
           TRANSCRIPTION_DRIVE_FOLDER_ID: 1m_sWYAB024aNpGNgdpR3cfOyMVVohIpA
           WHISPER_MODEL: small
-          MAX_FILES_PER_RUN: 2
+          MAX_FILES_PER_RUN: 4
         run: python transcription-worker/transcribe_drive.py
-      - name: Process public SNS URL queue
+      - name: Record transcription result and queue status
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        timeout-minutes: 3
         env:
           TRANSCRIPTION_SHEET_ID: 1gt7HhtIWzKdCmN5GeAyczaoQAivMiO5SICLopP40uFo
           TRANSCRIPTION_SHEET_TAB: 文字起こし
-          WHISPER_MODEL: small
-          MAX_URLS_PER_RUN: 2
-        run: python transcription-worker/transcribe_urls.py
+          SNS_OUTCOME: ${{ steps.sns.outcome }}
+          DRIVE_OUTCOME: ${{ steps.drive_queue.outcome }}
+        run: python transcription-worker/queue_health.py finish
