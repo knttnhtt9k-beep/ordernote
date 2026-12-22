@@ -24,6 +24,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
@@ -38,7 +41,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install worker
         id: install
-        run: pip install -r transcription-worker/requirements.txt
+        run: |
+          pip install -r transcription-worker/requirements.txt
+          node --version
+          python -c 'from importlib.metadata import version; print("yt-dlp-ejs", version("yt-dlp-ejs"))'
       - name: Test queue recovery
         id: queue_tests
         run: python -m unittest discover -s transcription-worker -p "test_*.py"

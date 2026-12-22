@@ -17,7 +17,7 @@ STOP = set("""
 私 わたし 僕 ぼく 俺 あなた 君 彼 彼女 人 みんな 自分 方 さん ちゃん くん
 今 今日 昨日 明日 最近 時 後 前 中 最初 最後 一つ ひとつ 二つ 三つ
 何 なん 何か なに どこ いつ 誰 だれ どちら わけ はず つもり
-感じ 話 問題 場合 意味 方法 結果 理由 実際 本当 基本 結局
+感じ 話 問題 場合 意味 方法 結果 理由 実際 本当 基本 結局 大変 一生懸命 そのもの その頃
 それぞれ たくさん こちら そちら 皆さん 皆様 ちょっと すごく
 です ます する いる ある なる できる いう 思う いく くる みる
 こういう そういう という だから そして 例えば たとえば
@@ -53,7 +53,7 @@ def valid_term(word: str) -> bool:
     key = word.casefold()
     if not 2 <= len(word) <= 18 or key in STOP:
         return False
-    if word.isdigit() or re.fullmatch(r"[ぁ-んー]+", word) and len(word) < 4:
+    if word.isdigit() or re.fullmatch(r"[ぁ-んー]+", word) and not 4 <= len(word) <= 8:
         return False
     if not re.search(r"[一-龯々ァ-ヴa-zA-Zぁ-ん]", word):
         return False
@@ -108,10 +108,16 @@ def lexical_candidates(text):
             flush()
         noun = pos[0] == "名詞" and pos[1] not in {"非自立", "代名詞", "数", "接尾", "特殊"}
         if noun and surface.casefold() not in STOP and re.search(r"[一-龯々ァ-ヴa-zA-Zぁ-ん]", surface):
+            # Unrecognised long blobs from Whisper errors should not rank as
+            # meaningful nouns. Preserve actual repeated or domain expressions.
+            unknown = getattr(t, "node_type", "") == "UNKNOWN"
+            if unknown and not re.fullmatch(r"[ァ-ヴーa-zA-Z0-9+._-]+", surface) and text.count(surface) < 2:
+                flush()
+                continue
             allowed = valid_term(surface)
             chain.append((surface, index, allowed))
             if allowed:
-                weight = 1.25 if pos[1] == "固有名詞" else 1.0
+                weight = 0.55 if unknown else 1.25 if pos[1] == "固有名詞" else 1.0
                 output.append((surface, index, weight))
         elif pos[0] == "名詞" and pos[1] == "接尾" and chain and surface not in STOP and re.search(r"[一-龯々ァ-ヴ]", surface):
             # Suffixes such as 感, 性, 的 can be meaningful in compound nouns,

@@ -121,6 +121,15 @@ Language: ja
                 dl.assert_not_called()
             self.assertEqual(json.loads(dest.read_text()),{"title":"タイトル","text":"全文","method":"captions"})
 
+    def test_runtime_migration_retries_only_old_missing_runtime(self):
+        original=row(YT,status="要対応：取得制限",source=YT,attempts="2",
+                     error="Sign in to confirm you are not a bot",action=sns.OLD_CAPTION_MARKER)
+        self.assertEqual(sns.disposition(original),"terminal")
+        original[10]="No supported JavaScript runtime could be found. "+original[10]
+        self.assertEqual(sns.disposition(original),"caption_upgrade")
+        original[11]=sns.CAPTION_CHECK_MARKER
+        self.assertEqual(sns.disposition(original),"terminal")
+
     def test_upgrade_previous_terminal_once_and_reuse_new_marker(self):
         sheet=MemorySheet([row(YT,status="要対応：取得制限",source=YT,attempts="1",error=BOT),
                            row(IG)])

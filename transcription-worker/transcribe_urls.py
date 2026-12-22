@@ -38,7 +38,8 @@ ACCESS_ERROR = (
     "cookies are required", "http error 401", "http error 403",
 )
 FALLBACK = "権利を有する元動画・音声を文字起こし投入フォルダへアップロードし、同じ行のA列をDrive共有URLに差し替えてください。"
-CAPTION_CHECK_MARKER = "［字幕優先v1確認済み］"
+CAPTION_CHECK_MARKER = "［字幕優先v2確認済み］"
+OLD_CAPTION_MARKER = "［字幕優先v1確認済み］"
 MISSING_AUDIO = "音声を認識できませんでした"
 
 
@@ -131,7 +132,9 @@ def disposition(row):
     """Return eligible, blocked (new/legacy), exhausted, or terminal."""
     if row[5].startswith("要対応："):
         if (row[5] == "要対応：取得制限" and platform(row[0]) == "YouTube"
-                and is_access_error(row[10]) and CAPTION_CHECK_MARKER not in row[11]):
+                and is_access_error(row[10]) and CAPTION_CHECK_MARKER not in row[11]
+                and (OLD_CAPTION_MARKER not in row[11] or
+                     "no supported javascript runtime" in row[10].lower())):
             return "caption_upgrade"
         return "terminal"
     if is_access_error(row[10]):
@@ -364,7 +367,7 @@ def public_captions(url,directory):
     """
     if platform(url)!="YouTube":
         return None
-    common=["yt-dlp","--ignore-config","--no-playlist","--socket-timeout","25","--retries","1",
+    common=["yt-dlp","--ignore-config","--js-runtimes","node","--no-playlist","--socket-timeout","25","--retries","1",
             "--skip-download","--no-progress"]
     try:
         info_proc=subprocess.run(common+["--dump-single-json","--",url],text=True,
@@ -418,7 +421,7 @@ def download(url, directory):
     # Standard public media access only; no saved browser credentials, proxies,
     # or automation to challenge/evade a login or bot restriction.
     p = subprocess.run(
-        ["yt-dlp", "--ignore-config", "--no-playlist", "--no-warnings", "--no-progress",
+        ["yt-dlp", "--ignore-config", "--js-runtimes", "node", "--no-playlist", "--no-warnings", "--no-progress",
          "--restrict-filenames", "--socket-timeout", "30", "--retries", "2",
          "--fragment-retries", "2", "--max-filesize", "900M", "--write-info-json", "-f", "bestaudio/best",
          "-o", out, "--", url],
