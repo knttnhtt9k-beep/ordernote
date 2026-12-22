@@ -13,7 +13,7 @@
 </form></section>
 <div id="work" hidden><section>
 <p id="progress"></p><button id="refresh" type="button">最新の状態を表示</button><button id="exit" type="button">閉じる</button>
-</section><nav aria-label="ワーク画面"><button id="listView" aria-pressed="true">ワーク一覧</button><button id="reviewView" aria-pressed="false">ワークの振り返り</button></nav><section id="chatPrompt" hidden><h2 id="reportHeading" tabindex="-1">サポートチャットに報告する</h2><p>下のメッセージをコピーして、サポートチャットに貼り付けて送ってください。</p><p><strong id="chatText"></strong></p><button id="copyChat" type="button">メッセージをコピー</button><p id="copyStatus" role="status"></p></section><div id="days"></div><section id="review" hidden><h2>ワークの振り返り</h2><div id="answers"></div></section></div>
+</section><nav aria-label="ワーク画面"><button id="listView" aria-pressed="true">ワーク一覧</button><button id="reviewView" aria-pressed="false">ワークの振り返り</button></nav><section id="dailyComplete" hidden aria-labelledby="dailyHeading"><h2 id="dailyHeading" tabindex="-1">本日のワーク、お疲れさまでした✨</h2><p id="dailyText" role="status"></p><p>LINEへの報告は必要ありませんので、ご安心くださいね。</p><p>今日も自分自身と向き合う時間を作れたことを、ぜひ認めてあげてください☺️</p><p>また次のワークでお会いしましょう！</p></section><section id="chatPrompt" hidden aria-labelledby="reportHeading"><h2 id="reportHeading" tabindex="-1">14日間のワーク完了おめでとうございます🎉</h2><p>ここまで自分自身と向き合い続けたこと、本当に素晴らしいです✨</p><p>これからは、14日間のワークで見えてきた気持ちや気づきをもとに、サポートを進めていきます。</p><p>普段、担当バディとやり取りしているLINEのトーク画面に戻り、下のメッセージを貼り付けて送信してくださいね☺️</p><p class="saved-copy"><strong id="chatText">14日間のワークが完了しました</strong></p><button id="copyChat" type="button">完了報告をコピーする</button><p id="copyStatus" role="status"></p></section><div id="days"></div><section id="review" hidden><h2>ワークの振り返り</h2><div id="answers"></div></section></div>
 </main><script>
 const by = id => document.getElementById(id);
 let resume = true;
@@ -96,7 +96,7 @@ function renderBody(parent, day) {
     }
   }
 }
-function render(data) {
+function render(data, submittedNumber = null) {
   by('entry').hidden = true;
   by('work').hidden = false;
   const days = by('days');
@@ -104,6 +104,12 @@ function render(data) {
   days.replaceChildren();
   review.replaceChildren();
   const count = data.entries.filter(day => day.submitted).length;
+  const allComplete = data.entries.length === 14 && data.entries.every(day => Boolean(day.submitted));
+  const justSubmitted = Number.isInteger(submittedNumber) && Boolean(data.entries[submittedNumber - 1]?.submitted);
+  by('dailyComplete').hidden = allComplete || !justSubmitted;
+  by('dailyText').textContent = justSubmitted ? 'Day ' + submittedNumber + 'の回答の送信が完了しました。' : '';
+  by('chatPrompt').hidden = !allComplete;
+  by('copyStatus').textContent = '';
   showView(showingReview);
   if (!count) add(review, 'p', 'ワークを提出すると、ここに質問とあなたの回答が表示されます。');
   by('progress').textContent = count + ' / 14日 提出済み';
@@ -145,12 +151,9 @@ function render(data) {
       form.onsubmit = event => {
         event.preventDefault();
         request('submitWork', [email, secret, number, fields.map(field => field.value)], updated => {
-          render(updated);
+          render(updated, number);
           if (!updated.entries[index]?.submitted) return;
-          by('chatText').textContent = 'Day ' + number + 'のワークができました！';
-          by('copyStatus').textContent = '';
-          by('chatPrompt').hidden = false;
-          by('reportHeading').focus();
+          by(by('chatPrompt').hidden ? 'dailyHeading' : 'reportHeading').focus();
         });
       };
     } else {
@@ -167,7 +170,7 @@ by('reviewView').onclick = () => showView(true);
 by('copyChat').onclick = async () => {
   try {
     await navigator.clipboard.writeText(by('chatText').textContent);
-    by('copyStatus').textContent = 'コピーしました。';
+    by('copyStatus').textContent = 'コピーしました。LINEのトーク画面に貼り付けて送信してください。';
   } catch {
     by('copyStatus').textContent = '上のメッセージを選択してコピーしてください。';
   }
@@ -178,8 +181,10 @@ by('exit').onclick = () => {
   secret = '';
   email = '';
   showingReview = false;
+  by('dailyComplete').hidden = true;
+  by('dailyText').textContent = '';
   by('chatPrompt').hidden = true;
-  by('chatText').textContent = '';
+  by('copyStatus').textContent = '';
   by('pin').value = '';
   by('work').hidden = true;
   by('entry').hidden = false;
